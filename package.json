@@ -1,0 +1,13 @@
+{
+  "name": "decision-simulator",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "투자 판단 교정 및 합리성 평가 시뮬레이터 (PWA + Claude API)",
+  "scripts": {
+    "dev": "node dev-server.mjs"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

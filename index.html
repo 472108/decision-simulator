@@ -1,0 +1,220 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>투자 판단 교정 시뮬레이터</title>
+<meta name="description" content="투자 판단에 섞인 행동경제학 편향과 비용-편익을 분석하고, 재검토 전후의 합리성 변화를 보여주는 학습용 시뮬레이터">
+<meta name="theme-color" content="#0c6b5b" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#111816" media="(prefers-color-scheme: dark)">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icons/icon-192.png" type="image/png">
+<link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="판단 교정">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans+KR:wght@400;500;600;700&display=swap">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <div class="top-row">
+      <span class="label">행동경제학 × 비용-편익 분석</span>
+      <button class="ghost small" id="installBtn" type="button" hidden>앱으로 설치</button>
+    </div>
+    <h1>투자 판단 교정 시뮬레이터</h1>
+    <p class="lede">투자 상황에서 대안을 고르고 이유를 적으면, 판단에 섞인 편향과 선택의 비용-편익을 분석합니다. 재검토 후 다시 결정하면 판단이 얼마나 합리적으로 바뀌었는지 비교해 보여줍니다.</p>
+    <p class="install-hint" id="iosHint" hidden>아이폰에서는 Safari 아래쪽 공유 버튼 → ‘홈 화면에 추가’를 누르면 앱처럼 설치돼요.</p>
+  </header>
+
+  <ol class="steps" id="steps">
+    <li data-s="1">첫 판단</li>
+    <li data-s="2">편향·비용편익 분석</li>
+    <li data-s="3">재판단</li>
+    <li data-s="4">전후 비교</li>
+  </ol>
+
+  <!-- 0. 상황 고르기 -->
+  <section class="stage" id="stage0">
+    <div class="modes" role="tablist" aria-label="분석할 상황 고르기">
+      <button type="button" role="tab" id="modePractice" aria-selected="true">연습 시나리오</button>
+      <button type="button" role="tab" id="modeOwn" aria-selected="false">내 실제 투자</button>
+    </div>
+
+    <div id="practicePane" class="stage">
+      <div class="field">
+        <span class="flabel">시나리오</span>
+        <div class="chips" id="scenarioChips"></div>
+      </div>
+      <div class="field">
+        <label for="genTheme">AI로 새 시나리오 만들기</label>
+        <div class="gen-row">
+          <input type="text" id="genTheme" placeholder="주제 (예: 2차전지 급락, 공모주 청약, 비워 두면 자유 주제)">
+          <button class="ghost" id="genBtn" type="button" disabled>AI 연결 중…</button>
+          <button class="ghost" id="genStop" type="button" hidden>멈추기</button>
+        </div>
+        <p class="ai-status" id="genStatus" aria-live="polite"></p>
+      </div>
+    </div>
+
+    <div id="ownPane" class="stage" hidden>
+      <div class="stage-head">
+        <h2>내 투자 고민 적기</h2>
+        <p class="muted">실제로 고민 중인 상황과 선택지를 적어 주세요. 기대수익과 위험은 본인의 추정치로 넣으면 돼요. 입력한 내용은 이 브라우저 안에서만 쓰이고, AI 분석 버튼을 누를 때만 Claude에게 보내져요.</p>
+      </div>
+      <span class="example-chip" id="ownExampleChip">예시가 채워져 있어요 <button type="button" id="ownClear">지우고 직접 쓰기</button></span>
+      <div class="field">
+        <label for="ownSit">어떤 상황인가요?</label>
+        <textarea id="ownSit" placeholder="예: 작년에 산 종목이 −40%인데 계속 들고 있을지 고민 중이에요."></textarea>
+      </div>
+      <div class="row">
+        <div class="field"><label for="ownMoney">투자금 (만 원)</label><input type="number" id="ownMoney" min="1" step="10" inputmode="numeric"></div>
+        <div class="field"><label for="ownHorizon">생각하는 기간</label>
+          <select id="ownHorizon"><option>3개월</option><option>6개월</option><option selected>1년</option><option>3년</option><option>5년 이상</option></select>
+        </div>
+      </div>
+      <div class="field">
+        <span class="flabel">고민 중인 선택지 (2~4개)</span>
+        <span class="hint">위험을 잘 모르겠다면: 예금 = 없음, 채권 = 낮음, 지수 ETF = 보통, 개별 종목 = 높음, 코인·레버리지 = 매우 높음</span>
+      </div>
+      <div class="own-alts" id="ownAlts"></div>
+      <div class="actions">
+        <button class="primary" id="ownStart" type="button">이 상황으로 시작하기</button>
+      </div>
+      <p class="err" id="ownErr" hidden></p>
+    </div>
+  </section>
+
+  <!-- 1. 첫 판단 -->
+  <section class="stage" id="stage1">
+    <div class="scenario" id="scenarioCard"></div>
+
+    <div class="stage-head">
+      <h2>어떻게 하시겠어요?</h2>
+      <p class="muted" id="altsNote">지금은 실제 투자자가 흔히 보는 정보만 보여드려요.</p>
+    </div>
+    <div class="alts" id="alts1" role="radiogroup" aria-label="첫 번째 선택"></div>
+
+    <span class="example-chip" id="exampleChip">예시 입력이 채워져 있어요 <button type="button" id="clearExample">지우고 직접 쓰기</button></span>
+    <div class="field">
+      <label for="reason1">이 대안을 고른 이유</label>
+      <textarea id="reason1" placeholder="왜 이 대안을 골랐는지 평소 생각하듯 솔직하게 적어 주세요."></textarea>
+    </div>
+    <div class="row">
+      <div class="field">
+        <label for="conf1">이 판단에 대한 확신</label>
+        <div class="range-line"><input type="range" id="conf1" min="0" max="100" step="5" value="70"><span class="num" id="conf1v">70%</span></div>
+      </div>
+      <div class="field">
+        <label for="profile">나의 위험 성향</label>
+        <select id="profile">
+          <option value="stable">안정형: 손실이 크게 신경 쓰임</option>
+          <option value="neutral" selected>중립형: 적당한 위험은 감수</option>
+          <option value="aggr">공격형: 큰 변동도 견딜 수 있음</option>
+        </select>
+      </div>
+    </div>
+    <div class="actions">
+      <button class="primary" id="analyzeBtn" type="button">판단 분석하기</button>
+    </div>
+    <p class="basis">분석 결과 화면에서 <strong>AI 심층 분석</strong>도 받을 수 있어요.</p>
+    <p class="err" id="err1" hidden></p>
+  </section>
+
+  <!-- 2. 분석 -->
+  <section class="stage" id="stage2" hidden>
+    <div class="stage-head">
+      <h2>첫 판단 분석</h2>
+      <p class="muted">이유에 쓴 표현과 선택 자체를 함께 보고 편향 가능성을 추정했어요.</p>
+    </div>
+    <div class="score-strip" id="strip1"></div>
+
+    <div class="panel ai-panel" id="aiPanel">
+      <div class="ai-head"><h3>AI 심층 분석</h3><span class="pill ai-badge">Claude</span></div>
+      <p class="muted" id="aiIntro">아래 결과는 키워드와 수치만 본 규칙 기반 분석이에요. AI는 문장의 맥락을 읽고 편향을 다시 판정하고, 이 판단에 맞춘 재검토 질문을 만들어요. 처음 누르면 AI 사용을 허용할지 묻는 창이 떠요.</p>
+      <div class="actions">
+        <button class="primary" id="aiBtn" type="button" disabled>AI 연결 중…</button>
+        <button class="ghost" id="aiStop" type="button" hidden>멈추기</button>
+      </div>
+      <p class="ai-status" id="aiStatus" aria-live="polite"></p>
+      <p class="ai-summary" id="aiSummary" hidden></p>
+    </div>
+
+    <div class="panel">
+      <h3>판단 근거에 나타난 편향 신호</h3>
+      <div class="quote" id="quote1"></div>
+      <div class="bias-list" id="bias1"></div>
+    </div>
+
+    <div class="panel">
+      <h3 id="cbaTitle">비용-편익 분석: 숨겨져 있던 정보</h3>
+      <p class="muted" style="font-size:.88rem">확실성 등가 수익률은 “위험을 감안하면 이 투자가 확정 수익 몇 %와 같은 가치인가”를 뜻해요. 위험 성향에 따라 달라집니다. 기회비용은 가장 나은 대안 대비 포기한 가치예요. 점수는 최적 대안보다 확실성 등가 수익률이 1%p 낮을 때마다 10점씩 깎여요.</p>
+      <div class="table-wrap"><table id="cbaTable"></table></div>
+    </div>
+
+    <div class="panel">
+      <h3>다시 생각해 볼 질문</h3>
+      <ul class="questions" id="questions"></ul>
+    </div>
+    <div class="actions">
+      <button class="primary" id="toStage3" type="button">재검토하고 다시 결정하기</button>
+    </div>
+  </section>
+
+  <!-- 3. 재판단 -->
+  <section class="stage" id="stage3" hidden>
+    <div class="stage-head">
+      <h2>다시 결정해 보세요</h2>
+      <p class="muted">이번에는 수치도 함께 보여요. 같은 선택을 유지해도 괜찮아요. 이유가 더 탄탄해졌는지가 중요해요.</p>
+    </div>
+    <div class="alts" id="alts2" role="radiogroup" aria-label="두 번째 선택"></div>
+    <div class="field">
+      <label for="reason2">다시 고른 이유</label>
+      <textarea id="reason2" placeholder="앞의 질문에 답하듯 이유를 적어 주세요."></textarea>
+    </div>
+    <div class="field" style="max-width:420px">
+      <label for="conf2">이 판단에 대한 확신</label>
+      <div class="range-line"><input type="range" id="conf2" min="0" max="100" step="5" value="60"><span class="num" id="conf2v">60%</span></div>
+    </div>
+    <div class="actions">
+      <button class="primary" id="compareBtn" type="button">전후 비교하기</button>
+    </div>
+    <p class="err" id="err2" hidden></p>
+  </section>
+
+  <!-- 4. 비교 -->
+  <section class="stage" id="stage4" hidden>
+    <div class="stage-head">
+      <h2>판단이 어떻게 바뀌었나</h2>
+    </div>
+    <div class="actions">
+      <p class="ai-status" id="aiStatus2" aria-live="polite"></p>
+      <button class="ghost" id="aiStop2" type="button" hidden>멈추기</button>
+    </div>
+    <div class="panel compare" id="compare"></div>
+    <div class="actions">
+      <button class="ghost" id="restart" type="button">같은 상황으로 다시 하기</button>
+      <button class="ghost" id="otherScenario" type="button">다른 상황 고르기</button>
+    </div>
+  </section>
+
+  <footer>
+    <div class="field" id="codeBox" hidden>
+      <label for="accessCode">AI 접속 코드</label>
+      <div class="gen-row">
+        <input type="text" id="accessCode" autocomplete="off" placeholder="안내받은 코드를 넣어 주세요">
+        <button class="ghost" id="codeSave" type="button">저장</button>
+      </div>
+      <span class="hint" id="codeMsg">AI 기능은 접속 코드가 있어야 쓸 수 있어요. 코드는 이 기기에만 저장돼요.</span>
+    </div>
+    <span>분석 방식: 규칙 기반(표현 감지와 수치 계산) + 선택 시 Claude AI 분석. 인터넷이 없어도 규칙 기반 분석은 작동합니다.</span>
+    <span>판단 과정을 훈련하는 도구이며 투자 권유가 아닙니다. 내 실제 투자의 수치는 본인 추정치이므로 결과도 그 추정치에 따라 달라집니다.</span>
+  </footer>
+</div>
+
+<script src="/app.js"></script>
+</body>
+</html>
