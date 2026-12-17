@@ -1,6 +1,6 @@
 // 오프라인에서도 앱이 열리도록 화면 파일을 저장해 두는 서비스 워커.
 // 화면 파일을 고친 뒤 배포할 때 VERSION 숫자를 하나 올리면 사용자 기기의 저장본이 새로 바뀝니다.
-const VERSION = "v1";
+const VERSION = "v2";
 const CACHE = "dsim-" + VERSION;
 const APP_FILES = ["/", "/index.html", "/style.css", "/app.js", "/manifest.webmanifest",
   "/icons/icon-192.png", "/icons/icon-512.png", "/icons/apple-touch-icon.png"];

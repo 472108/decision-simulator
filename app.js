@@ -109,6 +109,7 @@ function setScenario(sc) {
 // ---------- 계산 ----------
 const $ = (id) => document.getElementById(id);
 const won = (n) => Math.round(n).toLocaleString("ko-KR") + "원";
+const wonS = (n) => (Math.round(n) < 0 ? "−" : "") + won(Math.abs(n));
 const pct = (n, d = 1) => (n >= 0 ? "" : "−") + Math.abs(n).toFixed(d) + "%";
 
 function erf(x) { // Abramowitz–Stegun 근사
@@ -130,6 +131,30 @@ function cbaTable(g) {
   rows.forEach((r) => { r.score = Math.max(0, Math.round(100 - 10 * (max - r.ce))); });
   const best = rows.reduce((b, r) => (r.ce > b.ce ? r : b));
   return { rows, best, max };
+}
+
+// ---------- 기회비용 (통합사회 교과서 방식) ----------
+// 편익 = 선택한 대안의 확실성 등가 수익률 × 투자금 (위험 부담을 반영한 수익 가치이며, 보장된 수익금이 아님)
+// 명시적 비용 = 수수료 등 실제로 지출하는 비용 (대안에 fee(원)가 없으면 0원으로 가정)
+// 암묵적 비용 = 선택하지 않은 대안 중 가장 큰 가치 (그 대안의 명시적 비용을 뺀 가치)
+// 기회비용 = 명시적 비용 + 암묵적 비용,  순편익 = 편익 − 기회비용
+// 합리성 점수에는 반영하지 않음 (선택의 질은 기존 대안 점수를 그대로 사용)
+const feeOf = (a) => Math.max(0, Number(a.fee) || 0);
+function costBenefit(rows, pickId, money) {
+  const valueOf = (x) => (x.ce / 100) * money;
+  const chosen = rows.find((x) => x.a.id === pickId);
+  const benefit = valueOf(chosen);
+  const explicit = feeOf(chosen.a);
+  let forgone = null;
+  rows.forEach((x) => {
+    if (x.a.id === pickId) return;
+    const value = valueOf(x) - feeOf(x.a);
+    if (!forgone || value > forgone.value) forgone = { a: x.a, ce: x.ce, value };
+  });
+  // 포기한 대안의 가치가 모두 0보다 작으면 포기한 이익이 없으므로 암묵적 비용은 0원
+  const implicit = forgone ? Math.max(0, forgone.value) : 0;
+  const opportunity = explicit + implicit;
+  return { benefit, explicit, implicit, forgone, opportunity, net: benefit - opportunity };
 }
 
 function findWords(text, words) { return words.filter((w) => text.includes(w)); }
@@ -155,12 +180,13 @@ function analyze(pickId, reason, conf, g) {
 
   const cba = cbaTable(g);
   const row = cba.rows.find((r) => r.a.id === pickId);
-  const oppPct = cba.max - row.ce;
+  const gapPct = cba.max - row.ce; // 최적 대안과의 가치 차이(%p): 대안 점수와 같은 기준
+  const cb = costBenefit(cba.rows, pickId, SC.money);
   const biasLoad = biases.reduce((s, b) => s + b.strength, 0);
   const biasControl = Math.max(0, Math.round(100 - biasLoad * 35));
   const total = Math.round(row.score * 0.5 + biasControl * 0.3 + reasonScore * 0.2);
 
-  return { pickId, alt, reason, conf, biases, cats, reasonScore, cba, row, oppPct, oppWon: oppPct / 100 * SC.money, biasControl, total };
+  return { pickId, alt, reason, conf, biases, cats, reasonScore, cba, row, gapPct, gapWon: gapPct / 100 * SC.money, cb, biasControl, total };
 }
 
 // AI 판정이 있으면 편향 통제·근거의 질을 AI 기준으로 계산
@@ -261,10 +287,12 @@ function renderAnalysis(r, g) {
   updateAiAvailability();
 
   const cba = r.cba;
-  $("cbaTable").innerHTML = `<thead><tr><th>대안</th><th>기대수익</th><th>변동성(위험)</th><th>1년 뒤 손실확률</th><th>확실성 등가 수익률</th><th>점수</th></tr></thead>
+  $("cbaTable").innerHTML = `<thead><tr><th>대안</th><th>기대수익</th><th>변동성(위험)</th><th>1년 뒤 손실확률</th><th>확실성 등가 수익률</th><th>위험 고려 수익 가치</th><th>점수</th></tr></thead>
     <tbody>${cba.rows.map((x) => `<tr class="${x.a.id === r.pickId ? "is-chosen" : ""} ${x.a.id === cba.best.a.id ? "is-best" : ""}">
       <td>${x.a.id}. ${escapeHtml(x.a.name)}</td><td class="num">${pct(x.a.er)}</td><td class="num">${x.a.vol}%</td>
-      <td class="num">${x.loss.toFixed(0)}%</td><td class="num">${pct(x.ce, 2)}</td><td class="num">${x.score}</td></tr>`).join("")}</tbody>`;
+      <td class="num">${x.loss.toFixed(0)}%</td><td class="num">${pct(x.ce, 2)}</td><td class="num">${wonS(x.ce / 100 * SC.money)}</td><td class="num">${x.score}</td></tr>`).join("")}</tbody>`;
+
+  $("ocBox").innerHTML = ocHtml(r);
 
   const qs = [];
   if (r.ai && r.ai.questions.length) {
@@ -275,18 +303,51 @@ function renderAnalysis(r, g) {
         info: `기대수익 ${r.alt.er}%, 변동성 ${r.alt.vol}%를 정규분포로 단순화해 계산했어요. 변동성이 큰 자산은 결과가 넓게 퍼져서 확신과 실제 확률 사이의 차이가 커지기 쉬워요.` });
     } else qs.push({ q: b.q, info: b.info });
   });
-  if (r.oppPct > 0.05) {
-    qs.push({ q: `${PROFILES[$("profile").value].label} 기준으로 가장 나은 대안은 ${cba.best.a.id}. ${escapeHtml(cba.best.a.name)}였어요. 이 선택을 위해 포기한 가치(기회비용)는 위험을 감안해 연 ${r.oppPct.toFixed(1)}%p, 약 ${won(r.oppWon)}이에요. 그만큼 감수할 이유가 있나요?`,
-      info: "기회비용은 ‘선택하지 않은 최선의 대안’에서 얻을 수 있었던 가치예요. 위험까지 감안한 수익을 기준으로 비교했어요." });
+  const cb = r.cb, fg = cb.forgone;
+  const fgName = fg ? `${fg.a.id}. ${escapeHtml(fg.a.name)}` : "포기한 대안";
+  if (cb.net < -0.5) {
+    qs.push({ q: `이 선택의 편익(위험을 고려한 수익 가치)은 ${wonS(cb.benefit)}인데, 포기한 대안 중 가치가 가장 큰 ${fgName}의 가치가 ${won(cb.implicit)}이라 기회비용이 ${won(cb.opportunity)}, 순편익은 ${wonS(cb.net)}이에요. 순편익이 0보다 작은데도 이 선택을 할 이유가 있나요?`,
+      info: "기회비용은 명시적 비용(수수료 등 실제 지출)과 암묵적 비용(포기한 대안 중 가장 큰 가치)을 더한 값이에요. 순편익이 0보다 작으면 얻는 것보다 포기하는 것이 더 크다는 뜻이에요." });
   } else {
-    qs.push({ q: "비용-편익 기준으로는 내 성향에 가장 잘 맞는 선택이에요. 같은 선택을 유지한다면 이유를 더 구체적으로 적어 볼까요?",
-      info: "좋은 결과보다 좋은 과정을 반복할 수 있는 것이 중요해요. 위험, 기간, 대안 비교를 이유에 담아 보세요." });
+    qs.push({ q: `순편익이 ${wonS(cb.net)}으로 0보다 작지 않아요. 포기한 ${fgName}의 가치(${won(cb.implicit)})만큼 기회비용이 있지만, 이 선택의 가치가 그보다 커요. 같은 선택을 유지한다면 이유를 더 구체적으로 적어 볼까요?`,
+      info: "가장 나은 대안을 골라도 기회비용은 0원이 아니에요. 포기한 차선 대안의 가치가 암묵적 비용이 돼요. 위험, 기간, 대안 비교를 이유에 담아 보세요." });
   }
   if (!r.ai && r.reasonScore < 50) {
     qs.push({ q: "이유에 위험, 투자 기간, 다른 대안과의 비교가 거의 없어요. 이 중 하나를 넣어 다시 써 본다면?",
       info: "근거의 질 점수는 위험 고려, 분산·비중, 기간·목표, 대안 비교, 수치·근거 다섯 가지 중 몇 가지를 언급했는지로 계산해요." });
   }
   $("questions").innerHTML = qs.map((x) => `<li>${x.ai ? '<span class="tag">AI 질문</span>' : ""}<span class="q">${x.q}</span><span class="info">${x.info}</span></li>`).join("");
+}
+
+// 기회비용과 순편익 계산 과정 표시
+function ocHtml(r) {
+  const cb = r.cb, fg = cb.forgone, a = r.alt;
+  const money = won(SC.money);
+  const plus = (n) => (Math.round(n) > 0 ? "+" : "") + wonS(n);
+  const explicitHow = cb.explicit > 0 ? "수수료 등 실제로 지출하는 비용"
+    : "수수료 등 실제로 지출하는 비용<br>별도 비용이 없어 0원으로 가정";
+  const implicitHow = !fg ? "포기한 대안이 없어요"
+    : `포기한 대안 중 가장 큰 가치: ${fg.a.id}. ${escapeHtml(fg.a.name)}<br>확실성 등가 수익률 ${pct(fg.ce, 2)} × 투자금 <span class="nw">${money}</span>${feeOf(fg.a) ? " − 수수료 " + won(feeOf(fg.a)) : ""}`
+      + (fg.value < 0 ? "<br>이 가치가 0보다 작아 포기한 이익이 없으므로 0원" : "");
+  const verdict = cb.net < -0.5
+    ? `순편익이 0보다 작아요. 이 선택으로 얻는 가치보다 포기한 ${fg ? fg.a.id + ". " + escapeHtml(fg.a.name) : "대안"}의 가치가 더 커요.`
+    : cb.net > 0.5
+      ? "순편익이 0보다 커요. 포기한 대안 중 가장 큰 가치보다 이 선택의 가치가 더 커요."
+      : "순편익이 0이에요. 이 선택과 포기한 대안의 가치가 같아요.";
+  const best = r.cba.best.a;
+  const gap = r.gapWon < 0.5
+    ? `최적 대안을 골라서 <strong>최적 대안과의 가치 차이는 0원</strong>이에요. 그래도 포기한 차선 대안의 가치만큼 기회비용이 생겨요.`
+    : `<strong>최적 대안과의 가치 차이: ${won(r.gapWon)}</strong> (최적 대안 ${best.id}. ${escapeHtml(best.name)} 대비). 대안 점수는 이 차이를 기준으로 매겨요.`;
+  return `<div class="oc-steps">
+      <div class="oc-row"><span class="oc-name">편익</span><span class="oc-how">선택한 ${a.id}. ${escapeHtml(a.name)}의 위험을 고려한 수익 가치<br>확실성 등가 수익률 ${pct(r.row.ce, 2)} × 투자금 <span class="nw">${money}</span></span><span class="oc-val">${wonS(cb.benefit)}</span></div>
+      <div class="oc-row"><span class="oc-name">명시적 비용</span><span class="oc-how">${explicitHow}</span><span class="oc-val">${won(cb.explicit)}</span></div>
+      <div class="oc-row"><span class="oc-name">암묵적 비용</span><span class="oc-how">${implicitHow}</span><span class="oc-val">${won(cb.implicit)}</span></div>
+      <div class="oc-row oc-sum"><span class="oc-name">기회비용</span><span class="oc-how">명시적 비용 + 암묵적 비용<br>${won(cb.explicit)} + ${won(cb.implicit)}</span><span class="oc-val">${won(cb.opportunity)}</span></div>
+      <div class="oc-row oc-net ${cb.net < -0.5 ? "neg" : "pos"}"><span class="oc-name">순편익</span><span class="oc-how">편익 − 기회비용<br>${wonS(cb.benefit)} − ${won(cb.opportunity)}</span><span class="oc-val">${plus(cb.net)}</span></div>
+    </div>
+    <p class="oc-verdict">${verdict}</p>
+    <p class="oc-note">※ 편익은 실제로 보장되는 수익금이 아니에요. 기대수익에서 위험 부담만큼을 뺀 확실성 등가 수익률로 계산한 ‘위험을 고려한 수익 가치’예요. 실제 결과는 이보다 클 수도 있고, 손실이 날 수도 있어요.</p>
+    <p class="oc-gap">${gap}</p>`;
 }
 
 function bar(label, before, after) {
@@ -318,7 +379,8 @@ function renderCompare(a, b) {
     ${bar("근거의 질", sa.rs, sb.rs)}
     <div class="field"><span class="label">선택 변화</span>
       <p>${a.alt.id}. ${escapeHtml(a.alt.name)} → <strong>${b.alt.id}. ${escapeHtml(b.alt.name)}</strong></p>
-      <p class="muted">기회비용: ${won(a.oppWon)} → <span class="num">${won(b.oppWon)}</span> · 확신: ${a.conf}% → ${b.conf}%</p>
+      <p class="muted">기회비용: ${won(a.cb.opportunity)} → <span class="num">${won(b.cb.opportunity)}</span> · 순편익: ${wonS(a.cb.net)} → <span class="num">${wonS(b.cb.net)}</span></p>
+      <p class="muted">최적 대안과의 가치 차이: ${won(a.gapWon)} → <span class="num">${won(b.gapWon)}</span> · 확신: ${a.conf}% → ${b.conf}%</p>
     </div>
     <div class="field"><span class="label">편향 신호 변화</span><div class="bias-shift">${shifts}</div></div>
     <div class="field"><span class="label">재판단 이유</span><div class="quote">${highlight(b.reason)}</div></div>`;
@@ -393,6 +455,13 @@ async function callAi(payload, signal) {
   return data.result;
 }
 
+// AI에게 보낼 편익·기회비용 (원 단위)
+function costPayload(r) {
+  const cb = r.cb;
+  return { benefit: cb.benefit, explicit: cb.explicit, implicit: cb.implicit, forgoneId: cb.forgone ? cb.forgone.a.id : null,
+    opportunity: cb.opportunity, net: cb.net, gap: r.gapWon };
+}
+
 function aiPayload(r, prev) {
   const t = cbaTable(g());
   return {
@@ -400,8 +469,8 @@ function aiPayload(r, prev) {
     scenario: { title: SC.title, situation: SC.situation, money: SC.money, horizon: SC.horizon, rf: SC.rf, own: !!SC.own },
     profile: PROFILES[$("profile").value].label,
     alts: t.rows.map((x) => ({ name: x.a.name, tag: x.a.tag || "", seen: x.a.seen || [], er: x.a.er, vol: x.a.vol, loss: x.loss, ce: x.ce, score: x.score })),
-    pick: { id: r.alt.id, conf: r.conf, reason: r.reason },
-    prev: prev ? { id: prev.alt.id, conf: prev.conf, reason: prev.reason } : null,
+    pick: { id: r.alt.id, conf: r.conf, reason: r.reason, cost: costPayload(r) },
+    prev: prev ? { id: prev.alt.id, conf: prev.conf, reason: prev.reason, cost: costPayload(prev) } : null,
   };
 }
 
