@@ -32,6 +32,7 @@ const num = (v, lo, hi, d = 0) => {
   return Number.isFinite(n) ? Math.max(lo, Math.min(hi, n)) : d;
 };
 const won = (n) => Math.round(n).toLocaleString("ko-KR") + "원";
+const wonS = (n) => (Math.round(n) < 0 ? "−" : "") + won(Math.abs(n));
 
 function rateLimited(ip) {
   const now = Date.now();
@@ -66,6 +67,29 @@ function extractJson(text) {
 }
 
 // ---------- 입력 정리 (브라우저가 보낸 값은 믿지 않고 범위를 제한) ----------
+// 편익·기회비용 (원 단위, 화면에서 계산해 보낸 값)
+function cleanCost(c, alts) {
+  if (!c || typeof c !== "object") return null;
+  const m = 1e13;
+  return {
+    benefit: num(c.benefit, -m, m), explicit: num(c.explicit, 0, m), implicit: num(c.implicit, 0, m),
+    forgoneId: alts.some((a) => a.id === c.forgoneId) ? c.forgoneId : null,
+    opportunity: num(c.opportunity, 0, m), net: num(c.net, -m, m), gap: num(c.gap, 0, m),
+  };
+}
+
+function costText(cost, alts, label) {
+  if (!cost) return "";
+  const fg = alts.find((a) => a.id === cost.forgoneId);
+  return `\n[${label}의 편익과 기회비용 (통합사회 교과서 방식, 원 단위)]
+- 편익: ${wonS(cost.benefit)} (선택한 대안의 확실성 등가 수익률 × 투자금. 위험 부담을 반영한 수익 가치이며 보장된 수익금이 아님)
+- 명시적 비용: ${won(cost.explicit)} (수수료 등 실제 지출. 별도 비용이 없으면 0원)
+- 암묵적 비용: ${won(cost.implicit)} (선택하지 않은 대안 중 가장 큰 가치${fg ? ": " + fg.id + ". " + fg.name : ""})
+- 기회비용: ${won(cost.opportunity)} (명시적 비용 + 암묵적 비용)
+- 순편익: ${wonS(cost.net)} (편익 − 기회비용)
+- 참고: 최적 대안과의 가치 차이 ${won(cost.gap)} (대안 점수 계산용 값이며 기회비용과 다른 개념)`;
+}
+
 function cleanAnalyzeInput(b) {
   const sc = b.scenario || {};
   const alts = (Array.isArray(b.alts) ? b.alts : []).slice(0, 4).map((a, i) => ({
@@ -80,6 +104,7 @@ function cleanAnalyzeInput(b) {
     id: alts.some((a) => a.id === p.id) ? p.id : null,
     conf: Math.round(num(p.conf, 0, 100, 50)),
     reason: str(p.reason, 1200),
+    cost: cleanCost(p.cost, alts),
   } : null);
   return {
     scenario: {
@@ -97,7 +122,7 @@ function cleanAnalyzeInput(b) {
 // ---------- 프롬프트 ----------
 function analyzePrompt({ scenario: S, profile, alts, pick, prev }) {
   const altLines = alts.map((a) =>
-    `${a.id}. ${a.name}${a.tag ? " (" + a.tag + ")" : ""} | 투자자가 본 정보: ${a.seen.join(", ") || "없음"} | 기대수익 ${a.er}%, 변동성 ${a.vol}%, 1년 뒤 손실확률 ${a.loss.toFixed(0)}%, 확실성등가수익률 ${a.ce.toFixed(2)}%, 비용편익 점수 ${a.score}/100`
+    `${a.id}. ${a.name}${a.tag ? " (" + a.tag + ")" : ""} | 투자자가 본 정보: ${a.seen.join(", ") || "없음"} | 기대수익 ${a.er}%, 변동성 ${a.vol}%, 1년 뒤 손실확률 ${a.loss.toFixed(0)}%, 확실성등가수익률 ${a.ce.toFixed(2)}%, 위험 고려 수익 가치 ${wonS(a.ce / 100 * S.money)}, 비용편익 점수 ${a.score}/100`
   ).join("\n");
   const ownNote = S.own
     ? "\n이 상황은 투자자가 직접 입력한 실제 고민입니다. 기대수익과 변동성은 전문가 자료가 아니라 투자자 본인의 추정치입니다. 특정 상품을 사라거나 팔라고 권하지 말고, 판단 과정만 코칭하세요."
@@ -110,12 +135,12 @@ function analyzePrompt({ scenario: S, profile, alts, pick, prev }) {
 ${altLines}
 ${prev ? `
 [이전 판단] ${prev.id} 선택, 확신 ${prev.conf}%
-이전 이유: """${prev.reason}"""
+이전 이유: """${prev.reason}"""${costText(prev.cost, alts, "이전 판단")}
 투자자는 이후 편향 분석, 수치표, 재검토 질문을 본 뒤 다시 결정했습니다.
 ` : ""}
 [${prev ? "다시 내린 판단" : "투자자의 판단"}] ${pick.id} 선택, 확신 ${pick.conf}%
-이유: """${pick.reason}"""
-
+이유: """${pick.reason}"""${costText(pick.cost, alts, prev ? "다시 내린 판단" : "이 판단")}
+${pick.cost ? "기회비용을 언급할 때는 위 정의(기회비용 = 명시적 비용 + 암묵적 비용)를 따르세요. 가장 나은 대안을 골라도 포기한 차선 대안의 가치만큼 기회비용이 있으며, ‘최적 대안과의 가치 차이’와 혼동하지 마세요.\n" : ""}
 [과제]
 1. 다섯 가지 편향 각각의 가능성을 low / mid / high로 판정하세요. key는 loss(손실회피), herd(군집행동), confirm(확증편향), over(과잉확신), anchor(앵커링)입니다. 단어가 아니라 문맥, 선택한 대안의 성격, 확신 수준을 함께 보세요. evidence에는 판정 근거를 한 문장으로 쓰고, 가능하면 투자자의 표현을 짧게 인용하세요.
 2. reasonQuality: 이유가 위험, 분산·비중, 기간·목표, 대안 비교·기회비용, 수치 근거를 얼마나 실질적으로 고려했는지 0~100 정수로 매기세요.
